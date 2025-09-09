@@ -1,0 +1,288 @@
+<?php
+/**
+ * Plugin Name: Real Estate AI Staging
+ * Description: Upload an empty room photo, choose a staging style, generate a staged image (placeholder), and download PDF/CSV reports. Local AI integration points included as comments.
+ * Version: 0.1
+ * Author: ChatGPT
+ */
+
+if ( ! defined( 'ABSPATH' ) ) exit;
+
+class REAI_Staging_Plugin {
+    public function __construct() {
+        add_action('init', array($this, 'register_shortcodes'));
+        add_action('wp_enqueue_scripts', array($this, 'enqueue_assets'));
+
+        add_action('wp_ajax_reai_generate', array($this, 'handle_generate'));
+        add_action('wp_ajax_nopriv_reai_generate', array($this, 'handle_generate'));
+
+        add_action('wp_ajax_reai_download_pdf', array($this, 'handle_pdf'));
+        add_action('wp_ajax_nopriv_reai_download_pdf', array($this, 'handle_pdf'));
+
+        add_action('wp_ajax_reai_export_csv', array($this, 'handle_csv'));
+        add_action('wp_ajax_nopriv_reai_export_csv', array($this, 'handle_csv'));
+    }
+
+    public function enqueue_assets() {
+        wp_enqueue_script('reai-main', plugin_dir_url(__FILE__) . 'assets/reai-main.js', array('jquery'), '0.1', true);
+        wp_localize_script('reai-main', 'reai_ajax', array('ajax_url' => admin_url('admin-ajax.php'), 'nonce' => wp_create_nonce('reai-nonce')));
+        wp_enqueue_style('reai-style', plugin_dir_url(__FILE__) . 'assets/reai-style.css');
+    }
+
+    public function register_shortcodes() {
+        add_shortcode('reai_staging_form', array($this, 'render_form'));
+    }
+
+    public function render_form($atts = array()) {
+        ob_start();
+        ?>
+        <div class="reai-container">
+            <form id="reai-form" enctype="multipart/form-data">
+                <label>Upload room photo (jpg/png)</label><br>
+                <input type="file" name="room_photo" accept="image/*" required><br><br>
+
+                <label>Select staging style</label><br>
+                <select name="style">
+                    <option value="modern">Modern</option>
+                    <option value="luxury">Luxury</option>
+                    <option value="scandinavian">Scandinavian</option>
+                    <option value="farmhouse">Farmhouse</option>
+                    <option value="minimalist">Minimalist</option>
+                </select><br><br>
+
+                <label>Property address (optional)</label><br>
+                <input type="text" name="address" placeholder="123 Main St"><br><br>
+
+                <button type="submit">Generate Staged Image</button>
+            </form>
+
+            <div id="reai-result" style="margin-top:20px; display:none;">
+                <h3>Result</h3>
+                <div id="reai-images">
+                    <!-- Original and staged images will appear here -->
+                </div>
+                <p>
+                    <button id="reai-download-pdf" data-job-id="">Download PDF Report</button>
+                    <button id="reai-export-csv" data-job-id="">Export CSV</button>
+                </p>
+            </div>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+
+    // Handles upload + triggers local AI processing (placeholder). Returns JSON with file URLs and job id.
+    public function handle_generate() {
+        check_ajax_referer('reai-nonce', 'nonce');
+
+        if ( empty($_FILES['room_photo']) ) {
+            wp_send_json_error('No file uploaded');
+        }
+
+        $file = $_FILES['room_photo'];
+        require_once(ABSPATH . 'wp-admin/includes/file.php');
+        $overrides = array('test_form' => false);
+        $movefile = wp_handle_upload($file, $overrides);
+
+        if (isset($movefile['error'])) {
+            wp_send_json_error($movefile['error']);
+        }
+
+        $original_url = $movefile['url'];
+        $style = sanitize_text_field($_POST['style'] ?? 'modern');
+        $address = sanitize_text_field($_POST['address'] ?? '');
+
+        // Create a job record (simple transient; for production use custom post type or DB table)
+        $job = array(
+            'original' => $original_url,
+            'style' => $style,
+            'address' => $address,
+            'time' => current_time('mysql')
+        );
+
+        // Job ID generation
+        $job_id = 'reai_' . uniqid();
+        // Save job data temporarily
+        set_transient($job_id, $job, 60 * 60); // 1 hour
+
+        // === LOCAL AI INTEGRATION POINT ===
+        // At this point you'd call your local AI service (eg. a Python microservice on the same server)
+        // Example: send $movefile['file'] path to your Python script which runs Stable Diffusion and returns a staged image path.
+        // For this starter plugin we'll simulate by copying the original image to a "staged" filename and returning it.
+
+        $staged_url = $this->simulate_staging($movefile['file'], $style);
+
+        // Update job with staged image
+        $job['staged'] = $staged_url;
+        set_transient($job_id, $job, 60 * 60);
+
+        wp_send_json_success(array('job_id' => $job_id, 'original' => $original_url, 'staged' => $staged_url));
+    }
+
+    // Simple function that copies the original as a placeholder for a staged output.
+    private function simulate_staging($file_path, $style) {
+        $upload_dir = wp_upload_dir();
+        $ext = pathinfo($file_path, PATHINFO_EXTENSION);
+        $new_name = 'staged-' . time() . '-' . wp_basename($file_path);
+        $dest = trailingslashit($upload_dir['path']) . $new_name;
+        copy($file_path, $dest);
+        return trailingslashit($upload_dir['url']) . $new_name;
+    }
+
+    // Generate PDF report (AJAX endpoint). Uses DOMPDF if available; falls back to simple image-only PDF via imagick or empty response.
+    public function handle_pdf() {
+        check_ajax_referer('reai-nonce', 'nonce');
+        $job_id = sanitize_text_field($_POST['job_id'] ?? '');
+        $job = get_transient($job_id);
+        if (!$job) wp_send_json_error('Job not found or expired');
+
+        // Build HTML for PDF
+        $html = '<h1>Staging Report</h1>';
+        $html .= '<p>Style: ' . esc_html($job['style']) . '</p>';
+        $html .= '<p>Address: ' . esc_html($job['address']) . '</p>';
+        $html .= '<p>Generated: ' . esc_html($job['time']) . '</p>';
+        $html .= '<h3>Original</h3><img src="' . esc_url($job['original']) . '" style="max-width:600px;">';
+        $html .= '<h3>Staged</h3><img src="' . esc_url($job['staged']) . '" style="max-width:600px;">';
+
+        // Try to locate dompdf
+        if ( file_exists( plugin_dir_path(__FILE__) . 'vendor/dompdf/autoload.inc.php' ) ) {
+            require_once plugin_dir_path(__FILE__) . 'vendor/dompdf/autoload.inc.php';
+            $dompdf = new Dompdf\Dompdf();
+            $dompdf->loadHtml($html);
+            $dompdf->setPaper('A4', 'portrait');
+            $dompdf->render();
+            $output = $dompdf->output();
+
+            $upload_dir = wp_upload_dir();
+            $filename = 'reai-report-' . time() . '.pdf';
+            $filepath = trailingslashit($upload_dir['path']) . $filename;
+            file_put_contents($filepath, $output);
+            $fileurl = trailingslashit($upload_dir['url']) . $filename;
+
+            // Return URL to download
+            wp_send_json_success(array('pdf_url' => $fileurl));
+        } else {
+            // Dompdf not installed: return error with instructions
+            wp_send_json_error('Dompdf not installed. Please install Dompdf in plugin/vendor/ (composer require dompdf/dompdf)');
+        }
+    }
+
+    // CSV export: returns a small CSV file with job metadata
+    public function handle_csv() {
+        check_ajax_referer('reai-nonce', 'nonce');
+        $job_id = sanitize_text_field($_POST['job_id'] ?? '');
+        $job = get_transient($job_id);
+        if (!$job) wp_send_json_error('Job not found or expired');
+
+        $csv_lines = array();
+        $csv_lines[] = array('job_id','original','staged','style','address','time');
+        $csv_lines[] = array($job_id, $job['original'], $job['staged'], $job['style'], $job['address'], $job['time']);
+
+        $upload_dir = wp_upload_dir();
+        $filename = 'reai-job-' . time() . '.csv';
+        $filepath = trailingslashit($upload_dir['path']) . $filename;
+
+        $fp = fopen($filepath, 'w');
+        foreach ($csv_lines as $line) {
+            fputcsv($fp, $line);
+        }
+        fclose($fp);
+
+        $fileurl = trailingslashit($upload_dir['url']) . $filename;
+        wp_send_json_success(array('csv_url' => $fileurl));
+    }
+}
+
+new REAI_Staging_Plugin();
+
+// -----------------------
+// assets/reai-main.js (this file should be created under plugin assets folder)
+// -----------------------
+/*
+jQuery(document).ready(function($){
+    $('#reai-form').on('submit', function(e){
+        e.preventDefault();
+        var fd = new FormData(this);
+        fd.append('action','reai_generate');
+        fd.append('nonce', reai_ajax.nonce);
+
+        $('#reai-result').hide();
+
+        $.ajax({
+            url: reai_ajax.ajax_url,
+            type: 'POST',
+            contentType: false,
+            processData: false,
+            data: fd,
+            success: function(res){
+                if(res.success){
+                    var data = res.data;
+                    $('#reai-images').html('<p><strong>Original:</strong><br><img src="'+data.original+'" style="max-width:300px;"></p><p><strong>Staged:</strong><br><img src="'+data.staged+'" style="max-width:300px;"></p>');
+                    $('#reai-download-pdf').attr('data-job-id', data.job_id);
+                    $('#reai-export-csv').attr('data-job-id', data.job_id);
+                    $('#reai-result').show();
+                } else {
+                    alert('Error: ' + res.data);
+                }
+            },
+            error: function(err){
+                alert('Upload failed');
+            }
+        });
+    });
+
+    $('#reai-download-pdf').on('click', function(){
+        var jobId = $(this).data('job-id');
+        var fd = new FormData();
+        fd.append('action','reai_download_pdf');
+        fd.append('job_id', jobId);
+        fd.append('nonce', reai_ajax.nonce);
+        $.ajax({
+            url: reai_ajax.ajax_url,
+            type: 'POST',
+            data: fd,
+            contentType: false,
+            processData: false,
+            success: function(res){
+                if(res.success){
+                    window.open(res.data.pdf_url, '_blank');
+                } else {
+                    alert('PDF Error: ' + res.data);
+                }
+            }
+        });
+    });
+
+    $('#reai-export-csv').on('click', function(){
+        var jobId = $(this).data('job-id');
+        var fd = new FormData();
+        fd.append('action','reai_export_csv');
+        fd.append('job_id', jobId);
+        fd.append('nonce', reai_ajax.nonce);
+        $.ajax({
+            url: reai_ajax.ajax_url,
+            type: 'POST',
+            data: fd,
+            contentType: false,
+            processData: false,
+            success: function(res){
+                if(res.success){
+                    window.open(res.data.csv_url, '_blank');
+                } else {
+                    alert('CSV Error: ' + res.data);
+                }
+            }
+        });
+    });
+});
+*/
+
+// -----------------------
+// assets/reai-style.css (create under plugin assets folder)
+// -----------------------
+/*
+.reai-container { max-width: 720px; margin: 0 auto; padding: 12px; border: 1px solid #eee; border-radius: 8px; }
+.reai-container img { box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+*/
+
+?>

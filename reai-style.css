@@ -1,0 +1,59 @@
+/* Container Styling */
+.reai-container {
+    max-width: 720px;
+    margin: 20px auto;
+    padding: 20px;
+    border: 1px solid #e0e0e0;
+    border-radius: 8px;
+    background: #fafafa;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+    font-family: Arial, sans-serif;
+}
+
+/* Form Elements */
+.reai-container form label {
+    font-weight: bold;
+    display: block;
+    margin-bottom: 5px;
+}
+
+.reai-container form input[type="file"],
+.reai-container form input[type="text"],
+.reai-container form select {
+    width: 100%;
+    padding: 8px;
+    margin-bottom: 15px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+}
+
+/* Buttons */
+.reai-container form button,
+#reai-download-pdf,
+#reai-export-csv {
+    background: #0073aa;
+    color: #fff;
+    padding: 10px 20px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    margin-right: 10px;
+}
+
+.reai-container form button:hover,
+#reai-download-pdf:hover,
+#reai-export-csv:hover {
+    background: #005f8a;
+}
+
+/* Result Images */
+.reai-container img {
+    box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+    border: 1px solid #ddd;
+    margin: 10px 0;
+}
+
+#reai-result h3 {
+    margin-top: 20px;
+}
